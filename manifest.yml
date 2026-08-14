@@ -5,7 +5,7 @@ applications:
   buildpacks:
     - python_buildpack
   random-route: true                              # 自动生成唯一路由，例如 app-happy-panda.de.a9sapp.eu
-  health-check-type: port                         # 检测端口，确保 Web 服务存活
+  health-check-type: process                      # 进程健康检查（应用监听 ARGO_PORT，平台端口由双端口绑定覆盖，故用 process 最稳）
   env:
     # 以下变量在部署前请改为你自己的值（manifest 设置会覆盖 app.py 默认值）
     UUID: "3142b91c-e866-461c-9c84-cf0645d05352"  # 节点 UUID（代理凭证），已固定为你的 UUID

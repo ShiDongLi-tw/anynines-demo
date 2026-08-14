@@ -42,6 +42,7 @@ ARGO_DOMAIN = (os.environ.get('ARGO_DOMAIN', '') or '').strip()    # Cloudflare 
 PUBLIC_DOMAIN = ARGO_DOMAIN or DOMAIN                              # 优先用 Argo 域名作为订阅域名
 CFPORT = int(os.environ.get('CFPORT') or os.environ.get('PORT') or 443)
 PORT = int(os.environ.get('ARGO_PORT') or os.environ.get('SERVER_PORT') or os.environ.get('PORT') or 3000)
+A9S_PORT = int(os.environ.get('PORT') or 0)   # a9s 平台分配的端口（用于平台健康检查/默认路由，可能与监听端口不同）
 AUTO_ACCESS = (os.environ.get('AUTO_ACCESS', '') or '').strip().lower() == 'true'  # 自保活
 DEBUG = (os.environ.get('DEBUG', '') or '').strip().lower() == 'true'
 
@@ -529,13 +530,23 @@ async def main():
 
     runner = web.AppRunner(app)
     await runner.setup()
+    # 主监听端口（Cloudflare Argo 隧道目标 = ARGO_PORT）
     site = web.TCPSite(runner, '0.0.0.0', PORT)
     await site.start()
+    bound_ports = [PORT]
+    # 额外绑定 a9s 平台分配端口（用于平台健康检查与默认路由），避免只监听 ARGO_PORT 导致平台探活失败
+    if A9S_PORT and A9S_PORT != PORT:
+        try:
+            site2 = web.TCPSite(runner, '0.0.0.0', A9S_PORT)
+            await site2.start()
+            bound_ports.append(A9S_PORT)
+        except Exception as e:
+            logger.warning(f"无法绑定 a9s 端口 {A9S_PORT}: {e}")
     await get_ip()
 
     logger.info(f"Public IP/Domain: {CurrentDomain}")
     logger.info(f"WS path: /{WSPATH} | SUB path: /{SUB_PATH}")
-    logger.info(f"server is running on port {PORT}")
+    logger.info(f"server is running on ports {bound_ports}")
 
     if AUTO_ACCESS:
         asyncio.create_task(self_keepalive())

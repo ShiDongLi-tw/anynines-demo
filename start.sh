@@ -37,4 +37,18 @@ if [ -n "${ARGO_AUTH:-}" ] && [ -x "$CF_BIN" ]; then
 fi
 
 echo "[start] 启动代理中继 (port $PORT)"
-exec python app.py
+
+# 兼容不同 buildpack 的 python 解释器命名（python3 优先，回退 python）
+PYBIN=""
+for p in python3 python; do
+  if command -v "$p" >/dev/null 2>&1; then
+    PYBIN="$p"
+    break
+  fi
+done
+if [ -z "$PYBIN" ]; then
+  echo "[start] 错误：未找到 python 解释器"
+  exit 1
+fi
+
+exec "$PYBIN" app.py
