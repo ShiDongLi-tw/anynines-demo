@@ -1,0 +1,26 @@
+---
+applications:
+- name: app                                       # 改成你想要的应用名
+  command: bash start.sh
+  buildpacks:
+    - python_buildpack
+  random-route: true                              # 自动生成唯一路由，例如 app-happy-panda.de.a9sapp.eu
+  health-check-type: port                         # 检测端口，确保 Web 服务存活
+  env:
+    # 以下变量在部署前请改为你自己的值（manifest 设置会覆盖 app.py 默认值）
+    UUID: "3142b91c-e866-461c-9c84-cf0645d05352"  # 节点 UUID（代理凭证），已固定为你的 UUID
+    SUB_PATH: "sub"                               # 订阅路径 token，访问 /sub 获取订阅
+    WSPATH: ""                                    # WebSocket 路径，留空=用 UUID 前 8 位（即 /3142b91c）
+    NAME: "Anynines"                              # 节点名称前缀
+    # Cloudflare Argo 命名隧道（可选）：设置后 cloudflared 随应用启动，订阅域名改为隧道域名
+    # ARGO_AUTH 来自 Cloudflare 命名隧道的 Token（Base64 JSON），ARGO_DOMAIN 为该隧道的 Public Hostname
+    ARGO_DOMAIN: "a9sapp.1050609.xyz"            # Argo 隧道公网域名
+    ARGO_AUTH: ""                                # Argo 命名隧道 token；留空=不启用隧道（直连 a9s 路由）
+    ARGO_PORT: "10086"                           # cloudflared 连接的本地端口，代理也会监听此端口
+    CFPORT: "443"                                # 订阅链接中的端口（Argo 默认 443）
+    # Nezha 面板：本项目已彻底移除 Nezha Agent（不含 main.so / 第三方二进制），不使用面板服务，留空即可
+    NEZHA_SERVER: ""
+    NEZHA_KEY: ""
+    NEZHA_PORT: ""
+    AUTO_ACCESS: "true"                           # 自保活：true=每 5 分钟自 ping 自身 /healthz（不向第三方发送）
+    DEBUG: "false"                                # 调试日志，默认关闭

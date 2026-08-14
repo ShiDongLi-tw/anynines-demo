@@ -1,0 +1,130 @@
+name: anynines平台
+
+on:
+  workflow_dispatch:
+
+env:
+  CF_API: "https://api.de.a9s.eu"
+  # 凭证来自 GitHub Secrets（仓库 Settings -> Secrets and variables -> Actions）
+  # 切勿在此处硬编码任何账号密码
+  CF_USER: ${{ secrets.CF_USER }}           # 你的 anynines 账号邮箱
+  CF_PASS: ${{ secrets.CF_PASS }}           # 你的 anynines 密码
+  ARGO_DOMAIN: ${{ secrets.ARGO_DOMAIN }}   # Cloudflare Argo 隧道域名
+  ARGO_AUTH: ${{ secrets.ARGO_AUTH }}       # Cloudflare Argo 命名隧道 token
+  ARGO_PORT: ${{ secrets.ARGO_PORT }}       # 代理监听端口（cloudflared 连 localhost:ARGO_PORT）
+  CFPORT: ${{ secrets.CFPORT }}             # 订阅链接端口
+
+jobs:
+  deploy:
+    name: anynines平台
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取仓库
+        uses: actions/checkout@v4
+
+      - name: 安装 Cloud Foundry CLI
+        run: |
+          wget -q -O - https://packages.cloudfoundry.org/debian/cli.cloudfoundry.org.key | sudo apt-key add -
+          echo "deb https://packages.cloudfoundry.org/debian stable main" | sudo tee /etc/apt/sources.list.d/cloudfoundry-cli.list
+          sudo apt-get update
+          sudo apt-get install cf8-cli
+
+      - name: 执行部署
+        run: |
+          cf api "$CF_API"
+          cf auth "$CF_USER" "$CF_PASS"
+
+          # 定位组织和空间
+          ORG=$(cf orgs | awk 'NR>3 {print $1; exit}')
+          cf target -o "$ORG"
+          SPACE=$(cf spaces | awk 'NR>3 {print $1; exit}')
+          if [ -z "$SPACE" ]; then
+            cf create-space dev
+            SPACE="dev"
+          fi
+          cf target -o "$ORG" -s "$SPACE"
+
+          # 清理旧应用 + 孤儿路由
+          echo "Cleaning up old apps..."
+          APPS=$(cf apps | awk 'NR>3 {print $1}')
+          if [ -n "$APPS" ]; then
+            for APP in $APPS; do
+              echo "Deleting app: $APP"
+              cf delete "$APP" -f
+            done
+          fi
+          cf delete-orphaned-routes -f
+
+          # 推送新应用
+          cf push --strategy rolling
+
+          APP_NAME="app"
+          ROUTE=$(cf app "$APP_NAME" | awk '/^routes:/{print $2}')
+          if [ -z "$ROUTE" ]; then
+            echo "Failed to get route"
+            exit 1
+          fi
+          if [[ ! "$ROUTE" =~ ^https?:// ]]; then
+            ROUTE="https://$ROUTE"
+          fi
+          echo "Detected route: $ROUTE"
+
+          # 设置环境变量 DOMAIN（默认 = a9s 路由；若配置了 Argo 隧道域名则用它作为对外订阅域名）
+          DOMAIN_VALUE=$(echo "$ROUTE" | sed -e 's|https://||' -e 's|http://||' -e 's|/.*||')
+          if [ -n "$ARGO_DOMAIN" ]; then
+            DOMAIN_VALUE="$ARGO_DOMAIN"
+            echo "使用 Argo 隧道域名作为对外域名: $DOMAIN_VALUE"
+          fi
+          cf set-env "$APP_NAME" DOMAIN "$DOMAIN_VALUE"
+          echo "DOMAIN set to: $DOMAIN_VALUE"
+
+          # 写入 Argo 隧道凭据与端口
+          if [ -n "$ARGO_AUTH" ]; then
+            cf set-env "$APP_NAME" ARGO_AUTH "$ARGO_AUTH"
+            echo "ARGO_AUTH 已写入"
+          fi
+          if [ -n "$ARGO_DOMAIN" ]; then
+            cf set-env "$APP_NAME" ARGO_DOMAIN "$ARGO_DOMAIN"
+            echo "ARGO_DOMAIN 已写入"
+          fi
+          if [ -n "$ARGO_PORT" ]; then
+            cf set-env "$APP_NAME" ARGO_PORT "$ARGO_PORT"
+            echo "ARGO_PORT 已写入"
+          fi
+          if [ -n "$CFPORT" ]; then
+            cf set-env "$APP_NAME" CFPORT "$CFPORT"
+            echo "CFPORT 已写入"
+          fi
+
+          # 从 manifest.yml 读取 SUB_PATH（仅用于打印订阅链接，不再用 cf set-env 覆盖）
+          SUB_PATH=$(grep -oP '^\s*SUB_PATH:\s*"?\K[^"\s]+' manifest.yml | head -1 | sed 's|^/||')
+          if [ -z "$SUB_PATH" ]; then
+            SUB_PATH="sub"
+          fi
+          echo "SUB_PATH (from manifest): $SUB_PATH"
+
+          # 重启应用使环境变量生效
+          cf restart "$APP_NAME"
+
+          # 导出供后续步骤使用
+          echo "DOMAIN_VALUE=$DOMAIN_VALUE" >> $GITHUB_ENV
+          echo "SUB_PATH=$SUB_PATH" >> $GITHUB_ENV
+
+      - name: 打印节点信息
+        run: |
+          SUB_URL="https://${DOMAIN_VALUE}/${SUB_PATH}"
+          echo "订阅链接: $SUB_URL"
+          echo "等待应用启动（最多 30 秒）..."
+          for i in $(seq 1 10); do
+            STATUS=$(curl -s -o /dev/null -w '%{http_code}' "$SUB_URL")
+            if [ "$STATUS" = "200" ]; then
+              echo "服务已就绪"
+              break
+            fi
+            sleep 3
+          done
+          echo ""
+          echo "==================== 节点配置 ===================="
+          curl -s "$SUB_URL" | base64 -d 2>/dev/null || echo "解码失败，请手动访问订阅链接"
+          echo ""
+          echo "=================================================="
